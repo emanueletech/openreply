@@ -48,7 +48,9 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    await hideComment(instagram.accessToken, parsed.data.commentId);
+    // The context, not the bare token: a Unified login account answers on
+    // graph.facebook.com, not graph.instagram.com.
+    await hideComment(instagram, parsed.data.commentId);
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("[Comment hide] Error:", err);
