@@ -20,10 +20,20 @@ import {
   SWEEP_MESSAGE_PREFIX,
   sweepFailurePersists,
 } from "@/lib/alerts/sweep-health";
+import {
+  redisConnectionErrorWhere,
+  redisReachable,
+} from "@/lib/alerts/redis-health";
 
+// Qui non c'è BullMQ, quindi niente `maxRetriesPerRequest: null`: con quello,
+// a Redis spento ogni comando restava in attesa per sempre e il giro di
+// controlli si fermava al primo che lo toccava, senza un errore.
 const redis = new Redis(process.env.REDIS_URL ?? "redis://redis:6379", {
-  maxRetriesPerRequest: null,
+  maxRetriesPerRequest: 2,
 });
+// Senza un listener ioredis stampa "Unhandled error event" a ogni tentativo di
+// riconnessione; lo stato di Redis lo riporta già checkRedis.
+redis.on("error", () => undefined);
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
@@ -39,6 +49,10 @@ const INTERVAL_MS = Number(process.env.ALERT_INTERVAL_MS ?? 15 * 60_000);
 const SWEEP_WINDOW_MS = Number(process.env.ALERT_SWEEP_WINDOW_MS ?? 20 * 60_000);
 /** Distanza minima fra due errori perché vengano da giri diversi. */
 const SWEEP_PERSIST_MS = Number(process.env.ALERT_SWEEP_PERSIST_MS ?? 6 * 60_000);
+/** Tentativi e attesa prima di dichiarare Redis giù: 5 × 30 s, oltre due minuti. */
+const REDIS_ATTEMPTS = Number(process.env.ALERT_REDIS_ATTEMPTS ?? 5);
+const REDIS_RETRY_MS = Number(process.env.ALERT_REDIS_RETRY_MS ?? 30_000);
+const REDIS_PING_TIMEOUT_MS = 5_000;
 
 async function send(text: string): Promise<boolean> {
   if (!BOT_TOKEN || !CHAT_ID) return false;
@@ -176,7 +190,12 @@ async function checkOperationalErrors() {
       createdAt: { gte: new Date(Date.now() - 24 * 3600_000) },
       // Gli sweep hanno un controllo tutto loro: qui passerebbero uno per
       // campagna e riempirebbero il `take` prima di ogni altro evento.
-      NOT: { message: { startsWith: SWEEP_MESSAGE_PREFIX } },
+      // Lo stesso per Redis irraggiungibile: un ERROR per ogni tentativo di
+      // riconnessione del worker. Lo stato di Redis lo controlla checkRedis.
+      NOT: [
+        { message: { startsWith: SWEEP_MESSAGE_PREFIX } },
+        redisConnectionErrorWhere,
+      ],
     },
     select: { id: true, level: true, message: true, source: true },
     orderBy: { createdAt: "asc" },
@@ -230,9 +249,58 @@ async function checkSweepFailures() {
   );
 }
 
+/**
+ * Redis giù: è la coda dei DM, senza nessun commento diventa un messaggio.
+ *
+ * Lo stato sta in memoria e non in Redis, come per gli altri avvisi, perché
+ * è proprio Redis che manca: un flag lì non si potrebbe né leggere né
+ * scrivere. Se questo container si riavvia durante il guasto, l'avviso arriva
+ * una volta in più, che è il male minore.
+ */
+let redisDown = false;
+
+async function checkRedis() {
+  const ok = await redisReachable(
+    () =>
+      Promise.race([
+        redis.ping(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("timeout")), REDIS_PING_TIMEOUT_MS)
+        ),
+      ]),
+    { attempts: REDIS_ATTEMPTS, delayMs: REDIS_RETRY_MS }
+  );
+
+  if (!ok && !redisDown) {
+    const minuti = Math.round(((REDIS_ATTEMPTS - 1) * REDIS_RETRY_MS) / 60_000);
+    if (
+      await send(
+        `🔴 <b>Redis irraggiungibile</b>\n\n` +
+          `Non risponde da più di ${minuti} minuti: è la coda dei DM, quindi ` +
+          `finché resta giù nessun DM parte. I job già in coda sono salvi su disco.\n\n` +
+          `Sul NAS: <code>sudo docker ps -a --filter name=openreply-redis</code>`
+      )
+    ) {
+      redisDown = true;
+    }
+  } else if (ok && redisDown) {
+    if (
+      await send(
+        `✅ <b>Redis di nuovo raggiungibile</b>\n\n` +
+          `Il worker si ricollega da solo e riprende la coda; i commenti persi ` +
+          `nel frattempo li recupera il polling.`
+      )
+    ) {
+      redisDown = false;
+    }
+  }
+}
+
 async function runOnce() {
   // Each check is independent: one failing must not silence the others.
+  // Redis per primo: gli altri controlli lo usano, e se manca falliscono.
   for (const [name, check] of [
+    ["redis", checkRedis],
     ["webhook", checkWebhookSilence],
     ["token", checkToken],
     ["dm", checkFailedDms],
