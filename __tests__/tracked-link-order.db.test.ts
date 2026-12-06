@@ -45,6 +45,8 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/workspace-access", () => ({
   canManageWorkspace: () => true,
+  // No Bearer token in these requests: the routes fall back to the session.
+  getTokenWorkspaceContext: async () => null,
   getCurrentWorkspaceContext: async () => ({
     userId: "user_test",
     workspaceId: state.workspaceId,
