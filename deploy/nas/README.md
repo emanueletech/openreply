@@ -64,7 +64,8 @@ I permessi viaggiano dentro l'archivio, quindi arrivano interi.
 
 ## Come l'istanza è pubblicata: Cloudflare Tunnel, non più il Funnel
 
-Dal 30/08/2026 l'indirizzo pubblico è **`link.printzone3d.com`**, servito da un container
+L'indirizzo pubblico è **`link.emanueletech.com`** (dal 12/12/2026; dal 30/08/2026 era
+`link.printzone3d.com`, che ora fa un 301 verso il nuovo), servito da un container
 `cloudflared` nello stack (token in `CLOUDFLARE_TUNNEL_TOKEN`, hostname pubblico configurato in
 Cloudflare Zero Trust verso `http://web:3000`, tipo **HTTP**: dentro il tunnel il traffico è già
 cifrato e mettere HTTPS darebbe 502).
@@ -77,6 +78,11 @@ non lo dice. Un dominio proprio non ha questo problema.
 
 `NEXTAUTH_URL` deve puntare al dominio pubblico: è quello che costruisce i link tracciati dei DM
 (`lib/tracking/message.ts`). Cambiandolo, riavviare **web e worker** — i link li scrive il worker.
+
+Il webhook di Meta (developers.facebook.com → app OpenReply → API Instagram → *Configura i webhook*)
+punta a `https://link.emanueletech.com/api/webhook`. Cambiando dominio va aggiornato anche lì,
+reinserendo `WEBHOOK_VERIFY_TOKEN`: Meta non segue i redirect, quindi un 301 dal vecchio dominio
+non basta e i DM automatici si fermerebbero in silenzio.
 
 Il Funnel Tailscale è rimasto acceso in parallelo per i DM già inviati, che contenevano il vecchio
 indirizzo, ed è stato **spento il 16/09/2026** con `docker compose stop tailscale`. Il container e
@@ -155,7 +161,7 @@ ssh -t Emanuele@dxp2800-f339.local 'cd /volume2/docker/openreply && sudo docker 
 
 **5. Verifica.** Tutti i container `Up`, nel log di `web` `All migrations have been successfully
 applied` (o `No pending migrations`) e `Ready`, nel worker `[DM Worker] Started`, e da fuori
-`https://link.printzone3d.com/login` deve rispondere 200:
+`https://link.emanueletech.com/login` deve rispondere 200:
 
 ```bash
 ssh -t Emanuele@dxp2800-f339.local 'cd /volume2/docker/openreply && sudo docker compose ps --format "table {{.Name}}\t{{.Status}}" && sudo docker logs --tail 15 openreply-web && sudo docker logs --tail 15 openreply-worker'

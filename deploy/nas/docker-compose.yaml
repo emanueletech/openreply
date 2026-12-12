@@ -65,7 +65,7 @@ services:
       start_period: 60s
 
   cloudflared:
-    # Tunnel verso Cloudflare: pubblica il servizio su link.printzone3d.com senza
+    # Tunnel verso Cloudflare: pubblica il servizio su link.emanueletech.com senza
     # aprire porte sul router, come faceva il Funnel di Tailscale. Serve perche i
     # domini *.ts.net sono bloccati da parecchi filtri DNS (il router di casa, la
     # rete di un utente che non riusciva ad aprire il link): un dominio proprio no.
